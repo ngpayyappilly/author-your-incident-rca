@@ -4,6 +4,8 @@
 
 An agent skill that drafts **Google SRE-style RCA / postmortem documents** from an RCA owner's inputs: evidence-grounded, blameless, and checked by a deterministic validator before a human ever reads it.
 
+**Documentation:** [User guide](docs/index.md) · [Support](SUPPORT.md) · [Privacy Policy](PRIVACY.md) · [Terms of Service](TERMS.md)
+
 The agent takes an incident, learns the affected service, collects evidence from your observability, deploy, ticketing and chat systems, reconstructs the timeline, finds the bottleneck and contributing factors, proposes owned and tracked action items, and hands a draft to the RCA owner. The human owns the conclusions and the sign-off.
 
 ## Why it exists
