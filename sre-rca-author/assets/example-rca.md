@@ -25,6 +25,7 @@ For 44 minutes on 22 September, 29% of member profile lookups failed, degrading 
 
 - **Member impact:** 29% of profile lookup requests returned 5xx or timed out between 14:07Z and 14:51Z, about 410,000 failed requests out of 1.41 million [E-001].
 - **SLO impact:** SLI is request success rate with a 99.9% objective over 30 days. A 29% error rate for 44 minutes equals about 12.8 full-outage minutes, which is 29.5% of the 43.2-minute monthly error budget [derived: 44 min = 14:07Z to 14:51Z; 12.8 = 0.29 x 44; 43.2 = 30 days x 1440 x 0.001; 29.5% = 12.8 / 43.2] [E-001].
+- **Budget calc:** SLO 99.9% / 30d; error rate 29%; duration 44 min; budget 43.2 min; burned 29.5%
 - **Business and operational impact:** Sign-in succeeded but account pages showed an error state for affected members; support contacts rose during the window [E-009].
 - **Blast radius:** All regions served by the shared production cluster; no impact on the payments or search services, which do not call this API [E-004].
 
@@ -91,7 +92,7 @@ The first hop to deviate from baseline was the service's own database connection
 
 | ID | Action | Type | Addresses | Owner | Priority | Due | Tracking |
 |---|---|---|---|---|---|---|---|
-| A-1 | Add schema and range validation for pool settings in CI, and add a 10% canary stage that fails the Argo CD rollout when 5xx exceeds 1% for 5 minutes | Prevent | CF-1 | Platform Engineering | P0 | 2026-10-30 | ADO-4412 |
+| A-1 | Add schema and range validation for pool settings in CI, and add a 10% canary stage that fails the Argo CD rollout when 5xx exceeds 1% for 5 minutes | Prevent | CF-1 | Platform Engineering | P0 | 2026-10-21 | ADO-4412 |
 | A-2 | Cap mesh retries at 1 attempt with a retry budget of 10% of active requests on the member-profile route | Prevent | CF-2 | Platform Engineering | P0 | 2026-10-16 | ADO-4413 |
 | A-3 | Add multi-window burn-rate alerts (1h/5m at 14.4x and 6h/30m at 6x) for the profile availability SLI, routed to Member Services on-call | Detect | CF-3 | Member Services SRE | P0 | 2026-10-14 | ADO-4414 |
 | A-4 | Add a runbook step that checks Argo CD sync events in the prior 24 hours and automate rollback on canary failure | Mitigate | CF-4 | Member Services SRE | P1 | 2026-11-13 | ADO-4415 |

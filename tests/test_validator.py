@@ -7,7 +7,10 @@ the good example that must trigger it. A meta-test fails if the validator gains
 a code that this file does not cover.
 """
 import ast
+import atexit
+import datetime
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -23,7 +26,11 @@ from helpers import (
 EXAMPLE = load_example()
 EXEC_SENTENCE = "This incident consumed about 29% of the 30-day error budget."
 
-# code -> (bucket, mutation(text) -> text)
+# An evidence directory that exists but holds no files, for EVIDENCE_FILE_MISSING.
+_EMPTY_EVIDENCE_DIR = tempfile.mkdtemp(prefix="rca-empty-evidence-")
+atexit.register(shutil.rmtree, _EMPTY_EVIDENCE_DIR, ignore_errors=True)
+
+# code -> (bucket, mutation(text) -> text [, callable returning extra check() kwargs])
 CASES = {
     # --- structure ---
     "PLACEHOLDER": ("errors", lambda t: mutate(t, "No security impact identified:", "TBD No security impact identified:")),
@@ -72,9 +79,9 @@ CASES = {
     "ACTION_ID": ("errors", lambda t: mutate(t, "| A-1 |", "| X-1 |")),
     "ACTION_TYPE": ("errors", lambda t: mutate(t, "| Prevent | CF-1 |", "| Fixit | CF-1 |")),
     "ACTION_UNMAPPED": ("errors", lambda t: mutate(t, "| Prevent | CF-1 |", "| Prevent | none |")),
-    "ACTION_OWNER": ("errors", lambda t: mutate(t, "| Platform Engineering | P0 | 2026-10-30 |", "| TBD | P0 | 2026-10-30 |")),
-    "ACTION_PRIORITY": ("errors", lambda t: mutate(t, "| P0 | 2026-10-30 |", "| P9 | 2026-10-30 |")),
-    "ACTION_DUE": ("errors", lambda t: mutate(t, "2026-10-30", "30/10/2026")),
+    "ACTION_OWNER": ("errors", lambda t: mutate(t, "| Platform Engineering | P0 | 2026-10-21 |", "| TBD | P0 | 2026-10-21 |")),
+    "ACTION_PRIORITY": ("errors", lambda t: mutate(t, "| P0 | 2026-10-21 |", "| P9 | 2026-10-21 |")),
+    "ACTION_DUE": ("errors", lambda t: mutate(t, "2026-10-21", "21/10/2026")),
     "ACTION_TRACKING": ("errors", lambda t: mutate(t, "| ADO-4412 |", "| - |")),
     "ACTION_VAGUE": ("warnings", lambda t: mutate(
         t, "Add a runbook step that checks Argo CD sync events in the prior 24 hours and automate rollback on canary failure",
@@ -99,6 +106,15 @@ CASES = {
         t, "| 2026-09-23T09:10:00Z |", "| 2026-09-22T09:10:00Z |")),
     "LEDGER_RANGE_INVALID": ("warnings", lambda t: mutate(
         t, "| 2026-09-22T13:00Z-16:00Z | Success rate 71%", "| around 1pm | Success rate 71%")),
+    "BUDGET_UNSTRUCTURED": ("warnings", lambda t: t.replace('- **Budget calc:** SLO 99.9% / 30d; error rate 29%; duration 44 min; budget 43.2 min; burned 29.5%\n', '')),
+    "BUDGET_INCOMPLETE": ("errors", lambda t: mutate(t, "; duration 44 min; budget 43.2 min", "; budget 43.2 min")),
+    "BUDGET_MISMATCH": ("errors", lambda t: mutate(t, "burned 29.5%", "burned 41%")),
+    "BUDGET_SUMMARY_MISMATCH": ("warnings", lambda t: mutate(
+        t, "consumed about 29% of the 30-day error budget", "consumed about 60% of the 30-day error budget")),
+    "ACTION_DUE_BEFORE_INCIDENT": ("errors", lambda t: mutate(t, "2026-10-21", "2026-09-01")),
+    "ACTION_DUE_TOO_FAR": ("warnings", lambda t: mutate(t, "2026-10-21", "2026-11-30")),
+    "HYPOTHESES_TOO_FEW": ("warnings", lambda t: drop_lines(t, prefix="| H-3 |")),
+    "EVIDENCE_FILE_MISSING": ("errors", lambda t: t, lambda: {"evidence_dir": _EMPTY_EVIDENCE_DIR}),
     "SIGNOFF_PREFILLED": ("errors", lambda t: mutate(t, "| RCA Owner | | Pending | |", "| RCA Owner | | Approved | |")),
 }
 
@@ -170,9 +186,10 @@ class GoodExample(unittest.TestCase):
 
 class CodeCoverage(unittest.TestCase):
     def test_every_code_triggers_in_its_bucket(self):
-        for code, (bucket, mutation) in CASES.items():
+        for code, (bucket, mutation, *extra) in CASES.items():
             with self.subTest(code=code):
-                rep = validate_rca.check(mutation(EXAMPLE), "full")
+                kwargs = extra[0]() if extra else {}
+                rep = validate_rca.check(mutation(EXAMPLE), kwargs.pop("tier", "full"), **kwargs)
                 got = h.codes(rep)[bucket]
                 self.assertIn(code, got, f"{code} not in {bucket}: {sorted(got)}")
 
@@ -309,6 +326,228 @@ class LedgerFields(unittest.TestCase):
         rep = validate_rca.check(text, "full")
         self.assertEqual(rep.info["ledger_id_gaps"], ["E-005"])
         self.assertNotIn("ledger_id_gaps", validate_rca.check(EXAMPLE, "full").info)
+
+
+BUDGET_LINE = "**Budget calc:** SLO 99.9% / 30d; error rate 29%; duration 44 min; budget 43.2 min; burned 29.5%"
+
+
+def with_budget(line):
+    return mutate(EXAMPLE, BUDGET_LINE, line)
+
+
+def codes_of(text, tier="full", **kw):
+    rep = validate_rca.check(text, tier, **kw)
+    return h.codes(rep), rep
+
+
+class ErrorBudget(unittest.TestCase):
+    def test_example_arithmetic_is_recomputed(self):
+        _, rep = codes_of(EXAMPLE)
+        self.assertEqual(rep.info["budget"], {"allowed_bad_minutes": 43.2, "burned_percent": 29.54})
+
+    def test_burned_within_one_point_passes_beyond_fails(self):
+        for burned, ok in [("30%", True), ("28.6%", True), ("31%", False), ("20%", False)]:
+            with self.subTest(burned=burned):
+                got, _ = codes_of(with_budget(BUDGET_LINE.replace("29.5%", burned)))
+                self.assertEqual("BUDGET_MISMATCH" in got["errors"], not ok)
+
+    def test_allowed_minutes_checked_to_a_tenth(self):
+        self.assertNotIn("BUDGET_MISMATCH", codes_of(with_budget(BUDGET_LINE.replace("43.2 min", "43.25 min")))[0]["errors"])
+        self.assertIn("BUDGET_MISMATCH", codes_of(with_budget(BUDGET_LINE.replace("43.2 min", "44 min")))[0]["errors"])
+
+    def test_other_objectives_and_periods(self):
+        # 99.5% over 7 days allows 50.4 min; 10% errors for 60 min burns 11.9%.
+        line = "**Budget calc:** SLO 99.5% / 7d; error rate 10%; duration 60 min; budget 50.4 min; burned 11.9%"
+        _, rep = codes_of(with_budget(line))
+        self.assertEqual(rep.info["budget"], {"allowed_bad_minutes": 50.4, "burned_percent": 11.9})
+        self.assertNotIn("BUDGET_MISMATCH", h.codes(rep)["errors"])
+
+    def test_duration_accepts_hours(self):
+        self.assertNotIn("BUDGET_MISMATCH", codes_of(with_budget(BUDGET_LINE.replace("duration 44 min", "duration 0h 44m")))[0]["errors"])
+
+    def test_each_missing_field_is_named(self):
+        for key, old in [("slo", "SLO 99.9% "), ("period", "/ 30d"), ("rate", "error rate 29%; "),
+                         ("duration", "duration 44 min; "), ("budget", "budget 43.2 min; "), ("burned", "; burned 29.5%")]:
+            with self.subTest(key=key):
+                msgs = [e["message"] for e in validate_rca.check(with_budget(BUDGET_LINE.replace(old, "")), "full").errors
+                        if e["code"] == "BUDGET_INCOMPLETE"]
+                self.assertEqual(len(msgs), 1, msgs)
+                self.assertIn(key, msgs[0])
+
+    def test_impossible_values_are_rejected(self):
+        for bad in ["SLO 99.9%", "/ 30d"]:
+            repl = {"SLO 99.9%": "SLO 100%", "/ 30d": "/ 0d"}[bad]
+            with self.subTest(bad=bad):
+                self.assertIn("BUDGET_INCOMPLETE", codes_of(with_budget(BUDGET_LINE.replace(bad, repl)))[0]["errors"])
+
+    def test_summary_percentage_checked_within_one_point(self):
+        sentence = "consumed about 29% of the 30-day error budget"
+        self.assertEqual(codes_of(EXAMPLE)[0]["warnings"] & {"BUDGET_SUMMARY_MISMATCH"}, set())
+        self.assertIn("BUDGET_SUMMARY_MISMATCH", codes_of(mutate(EXAMPLE, sentence, sentence.replace("29%", "45%")))[0]["warnings"])
+
+    def test_summary_sentence_without_a_figure_is_skipped(self):
+        # The example's summary already has such a sentence ("Nothing alerted on the error budget burn"),
+        # and the check must still reach the sentence that carries the percentage.
+        self.assertIn("error budget burn", " ".join(EXAMPLE.splitlines()))
+        sentence = "consumed about 29% of the 30-day error budget"
+        self.assertIn("BUDGET_SUMMARY_MISMATCH", codes_of(mutate(EXAMPLE, sentence, sentence.replace("29%", "80%")))[0]["warnings"])
+
+    def test_missing_line_is_only_a_warning_and_skips_the_summary_check(self):
+        got, _ = codes_of(mutate(EXAMPLE, "- " + BUDGET_LINE + "\n", ""))
+        self.assertIn("BUDGET_UNSTRUCTURED", got["warnings"])
+        self.assertEqual(got["errors"], set())
+
+
+class ActionDueDates(unittest.TestCase):
+    RESOLVED = datetime.date(2026, 9, 22)
+
+    def with_due(self, row_old, new_date):
+        return mutate(EXAMPLE, row_old, new_date.isoformat())
+
+    def test_due_on_the_resolved_date_is_allowed(self):
+        got, _ = codes_of(self.with_due("2026-10-21", self.RESOLVED))
+        self.assertNotIn("ACTION_DUE_BEFORE_INCIDENT", got["errors"])
+
+    def test_due_the_day_before_is_an_error(self):
+        got, _ = codes_of(self.with_due("2026-10-21", self.RESOLVED - datetime.timedelta(days=1)))
+        self.assertIn("ACTION_DUE_BEFORE_INCIDENT", got["errors"])
+
+    def test_p0_limit_is_thirty_days(self):
+        ok = self.with_due("2026-10-21", self.RESOLVED + datetime.timedelta(days=30))
+        far = self.with_due("2026-10-21", self.RESOLVED + datetime.timedelta(days=31))
+        self.assertNotIn("ACTION_DUE_TOO_FAR", codes_of(ok)[0]["warnings"])
+        self.assertIn("ACTION_DUE_TOO_FAR", codes_of(far)[0]["warnings"])
+
+    def test_p1_limit_is_ninety_days(self):
+        ok = self.with_due("2026-11-13", self.RESOLVED + datetime.timedelta(days=90))
+        far = self.with_due("2026-11-13", self.RESOLVED + datetime.timedelta(days=91))
+        self.assertNotIn("ACTION_DUE_TOO_FAR", codes_of(ok)[0]["warnings"])
+        self.assertIn("ACTION_DUE_TOO_FAR", codes_of(far)[0]["warnings"])
+
+    def test_p2_is_never_too_far(self):
+        text = mutate(EXAMPLE, "| P1 | 2026-11-13 |", "| P2 | 2028-01-01 |")
+        self.assertNotIn("ACTION_DUE_TOO_FAR", codes_of(text)[0]["warnings"])
+
+    def test_message_names_the_action_and_the_limit(self):
+        _, rep = codes_of(mutate(EXAMPLE, "2026-10-21", "2026-12-31"))
+        msg = [w["message"] for w in rep.warnings if w["code"] == "ACTION_DUE_TOO_FAR"][0]
+        self.assertIn("A-1", msg)
+        self.assertIn("30 days", msg)
+
+    def test_impossible_calendar_date_is_an_error(self):
+        self.assertIn("ACTION_DUE", codes_of(mutate(EXAMPLE, "2026-10-21", "2026-02-30"))[0]["errors"])
+
+    def test_skipped_when_the_resolved_timestamp_is_invalid(self):
+        text = mutate(EXAMPLE, "| Resolved (UTC) | 2026-09-22T15:10:00Z |", "| Resolved (UTC) | soon |")
+        got, _ = codes_of(mutate(text, "2026-10-21", "2026-01-01"))
+        self.assertIn("META_TIMESTAMP", got["errors"])
+        self.assertNotIn("ACTION_DUE_BEFORE_INCIDENT", got["errors"])
+
+
+class StandardAndAutoTiers(unittest.TestCase):
+    def test_example_passes_every_tier(self):
+        for tier in ("full", "standard", "lite"):
+            with self.subTest(tier=tier):
+                self.assertEqual(validate_rca.check(EXAMPLE, tier).errors, [])
+
+    def test_standard_requires_all_sections_like_full(self):
+        self.assertIn("SECTION_MISSING", codes_of(cut_section(EXAMPLE, "8"), "standard")[0]["errors"])
+
+    def test_hypothesis_minimum_per_tier(self):
+        two = drop_lines(EXAMPLE, prefix="| H-3 |")
+        one = drop_lines(two, prefix="| H-2 |")
+        self.assertIn("HYPOTHESES_TOO_FEW", codes_of(two, "full")[0]["warnings"])
+        self.assertNotIn("HYPOTHESES_TOO_FEW", codes_of(two, "standard")[0]["warnings"])
+        self.assertIn("HYPOTHESES_TOO_FEW", codes_of(one, "standard")[0]["warnings"])
+        self.assertNotIn("HYPOTHESES_TOO_FEW", codes_of(one, "lite")[0]["warnings"])
+
+    def test_hypothesis_count_reported(self):
+        self.assertEqual(codes_of(EXAMPLE)[1].info["hypotheses"], 3)
+
+    def test_type_mix_warning_is_full_only(self):
+        text = _all_prevent(EXAMPLE)
+        self.assertIn("ACTION_TYPE_MIX", codes_of(text, "full")[0]["warnings"])
+        self.assertNotIn("ACTION_TYPE_MIX", codes_of(text, "standard")[0]["warnings"])
+
+    def test_auto_follows_severity(self):
+        for sev, tier in [("P1", "full"), ("P2", "standard"), ("P3", "lite"), ("P4", "lite")]:
+            with self.subTest(sev=sev):
+                text = mutate(EXAMPLE, "| Severity | P2 |", f"| Severity | {sev} |")
+                self.assertEqual(validate_rca.check(text, "auto").info["tier"], tier)
+
+    def test_auto_without_a_severity_falls_back_to_full(self):
+        text = mutate(EXAMPLE, "| Severity | P2 |", "| Severity | |")
+        self.assertEqual(validate_rca.check(text, "auto").info["tier"], "full")
+
+    def test_explicit_tier_is_recorded(self):
+        self.assertEqual(validate_rca.check(EXAMPLE, "lite").info["tier"], "lite")
+
+    def test_auto_lite_accepts_missing_security_and_principles(self):
+        text = cut_section(cut_section(mutate(EXAMPLE, "| Severity | P2 |", "| Severity | P3 |"), "8"), "9")
+        self.assertEqual(validate_rca.check(text, "auto").errors, [])
+
+
+class LiteTier(unittest.TestCase):
+    NOT_ASSESSED = "\n\nNot assessed (Lite)\n\n"
+
+    def test_not_assessed_marker_satisfies_optional_sections(self):
+        text = edit_section_body(edit_section_body(EXAMPLE, "8", lambda b: self.NOT_ASSESSED), "9", lambda b: self.NOT_ASSESSED)
+        self.assertEqual(validate_rca.check(text, "lite").errors, [])
+
+    def test_marker_is_not_accepted_in_a_required_section(self):
+        text = edit_section_body(EXAMPLE, "6", lambda b: self.NOT_ASSESSED)
+        self.assertIn("SECTION_EMPTY", codes_of(text, "lite")[0]["errors"])
+
+    def test_marker_is_not_accepted_outside_lite(self):
+        text = edit_section_body(EXAMPLE, "8", lambda b: self.NOT_ASSESSED)
+        for tier in ("full", "standard"):
+            self.assertIn("SECTION_EMPTY", codes_of(text, tier)[0]["errors"])
+
+    def test_an_empty_optional_section_is_still_an_error(self):
+        text = edit_section_body(EXAMPLE, "8", lambda b: "\nx\n\n")
+        self.assertIn("SECTION_EMPTY", codes_of(text, "lite")[0]["errors"])
+
+    def test_lite_requires_the_evidence_ledger_section(self):
+        self.assertIn("SECTION_MISSING", codes_of(cut_section(EXAMPLE, "10"), "lite")[0]["errors"])
+
+
+class EvidenceFiles(unittest.TestCase):
+    def make_dir(self, names):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        for name in names:
+            (Path(d.name) / name).write_text("raw output", encoding="utf-8")
+        return d.name
+
+    ALL = [f"E-{n:03d}.json" for n in range(1, 11)]
+
+    def test_complete_directory_passes(self):
+        got, rep = codes_of(EXAMPLE, evidence_dir=self.make_dir(self.ALL))
+        self.assertNotIn("EVIDENCE_FILE_MISSING", got["errors"])
+        self.assertEqual(rep.info["evidence_files_checked"], 10)
+
+    def test_any_extension_and_extra_files_are_fine(self):
+        names = [n.replace(".json", ".csv") if i % 2 else n for i, n in enumerate(self.ALL)] + ["notes.txt"]
+        self.assertNotIn("EVIDENCE_FILE_MISSING", codes_of(EXAMPLE, evidence_dir=self.make_dir(names))[0]["errors"])
+
+    def test_missing_file_names_the_row(self):
+        names = [n for n in self.ALL if not n.startswith("E-004")]
+        _, rep = codes_of(EXAMPLE, evidence_dir=self.make_dir(names))
+        msgs = [e["message"] for e in rep.errors if e["code"] == "EVIDENCE_FILE_MISSING"]
+        self.assertEqual(len(msgs), 1)
+        self.assertIn("E-004", msgs[0])
+
+    def test_collection_gap_rows_need_no_file(self):
+        text = mutate(EXAMPLE, "| Connections 22% of max; query latency flat |", "| collection gap: query returned no data |")
+        names = [n for n in self.ALL if not n.startswith("E-010")]
+        self.assertNotIn("EVIDENCE_FILE_MISSING", codes_of(text, evidence_dir=self.make_dir(names))[0]["errors"])
+
+    def test_unknown_directory_is_an_error(self):
+        got, _ = codes_of(EXAMPLE, evidence_dir="/nonexistent/evidence")
+        self.assertIn("EVIDENCE_FILE_MISSING", got["errors"])
+
+    def test_not_checked_unless_requested(self):
+        self.assertNotIn("evidence_files_checked", validate_rca.check(EXAMPLE, "full").info)
 
 
 class Tiers(unittest.TestCase):
@@ -480,6 +719,22 @@ class Cli(unittest.TestCase):
             res = self.run_cli(str(doc), "--strict")
             self.assertEqual(res.returncode, 1, res.stdout)
             self.assertIn("CITATION_NUMBER_UNTRACED", res.stdout)
+
+    def test_tier_auto_and_standard(self):
+        self.assertEqual(self.run_cli(str(h.EXAMPLE), "--tier", "standard").returncode, 0)
+        res = self.run_cli(str(h.EXAMPLE), "--tier", "auto")
+        self.assertEqual(res.returncode, 0, res.stdout)
+        self.assertIn('"tier": "standard"', res.stdout)
+        self.assertEqual(self.run_cli(str(h.EXAMPLE), "--tier", "bogus").returncode, 2)
+
+    def test_evidence_dir_flag(self):
+        with tempfile.TemporaryDirectory() as d:
+            res = self.run_cli(str(h.EXAMPLE), "--evidence-dir", d)
+            self.assertEqual(res.returncode, 1, res.stdout)
+            self.assertIn("EVIDENCE_FILE_MISSING", res.stdout)
+            for n in range(1, 11):
+                (Path(d) / f"E-{n:03d}.json").write_text("{}", encoding="utf-8")
+            self.assertEqual(self.run_cli(str(h.EXAMPLE), "--evidence-dir", d).returncode, 0)
 
     def test_tier_flag_is_applied(self):
         with tempfile.TemporaryDirectory() as d:

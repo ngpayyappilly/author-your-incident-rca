@@ -34,6 +34,7 @@ ID formats: evidence `E-001`, contributing factor `CF-1`, action `A-1`, hypothes
 
 - **User/member impact:** {{quantified, with window and scope}} [E-001]
 - **SLO impact:** {{SLI, objective, observed, % of error budget burned for the period}} [E-002]
+- **Budget calc:** SLO {{99.9%}} / {{30d}}; error rate {{29%}}; duration {{44 min}}; budget {{43.2 min}}; burned {{29.5%}}
 - **Business/operational impact:** {{...}}
 - **Blast radius:** {{regions, tenants, dependent services}}
 
@@ -89,7 +90,7 @@ Include at least: triggering change or condition, first abnormal signal, first a
 |---|---|---|---|---|---|---|---|
 | A-1 | {{specific, testable change}} | Prevent | CF-1 | {{team/role}} | P0 | {{YYYY-MM-DD}} | {{ADO-123 or TO-CREATE}} |
 
-Type is one of Prevent, Detect, Mitigate. Every CF-n must appear in some row's Addresses column, or be listed under **Accepted risks** below with an approver.
+Type is one of Prevent, Detect, Mitigate. Due dates must not precede the resolved date; P0 actions are due within 30 days of resolution and P1 within 90. Every CF-n must appear in some row's Addresses column, or be listed under **Accepted risks** below with an approver.
 
 **Accepted risks:** {{none, or CF-n: rationale, approver}}
 

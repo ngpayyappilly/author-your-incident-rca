@@ -98,7 +98,7 @@ Fill `references/rca-template.md` exactly; the headings are a contract with the 
 python scripts/validate_rca.py path/to/rca.md --json report.json
 ```
 
-The validator checks required sections, metadata and anchor timestamps, timeline order, evidence coverage and dangling citations, root-cause and trigger statements, blameless language, action-item completeness, factor-to-action coverage, and unresolved placeholders. It exits non-zero on errors.
+The validator checks required sections, metadata and anchor timestamps, timeline order, evidence coverage and dangling citations, root-cause and trigger statements, blameless language, action-item completeness, factor-to-action coverage, and unresolved placeholders. It recomputes the error-budget arithmetic and checks action due dates. It exits non-zero on errors. Choose the depth with `--tier auto` (P1 full, P2 standard, P3 and P4 lite), and add `--evidence-dir evidence` to require a raw-output file for every ledger row.
 
 If you cannot run Python, go through `references/manual-validation-checklist.md` instead and say the draft was checked by hand, not by the script.
 
