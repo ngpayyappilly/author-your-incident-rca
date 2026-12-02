@@ -10,5 +10,6 @@
   "repository": "https://github.com/ngpayyappilly/author-your-incident-rca",
   "license": "MIT",
   "keywords": ["sre", "rca", "postmortem", "incident-response", "reliability", "observability"],
+  "icon": "./.claude-plugin/icon.png",
   "skills": ["./sre-rca-author/"]
 }

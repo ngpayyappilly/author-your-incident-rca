@@ -16,5 +16,6 @@
     "incident-response",
     "reliability",
     "observability"
-  ]
+  ],
+  "icon": "./.claude-plugin/icon.png"
 }

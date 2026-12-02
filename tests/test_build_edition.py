@@ -14,7 +14,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "tests"))
 import build_skill as b  # noqa: E402
+import helpers as h  # noqa: E402
 
 SKILL_MD = (ROOT / "sre-rca-author" / "SKILL.md").read_text(encoding="utf-8")
 EDITION = b.build_edition()
@@ -24,6 +26,7 @@ MAX_FILE_BYTES = 256 * 1024
 MAX_FILES = 512
 SAFE_PATH = re.compile(r"^[A-Za-z0-9._/-]+$")
 JUNK_NAMES = {".DS_Store", "Thumbs.db", "desktop.ini"}
+ICON_REL = ".claude-plugin/icon.png"
 
 
 class EditionContent(unittest.TestCase):
@@ -36,7 +39,8 @@ class EditionContent(unittest.TestCase):
                     "skills/sre-rca-author/references/rca-template.md",
                     "skills/sre-rca-author/references/manual-validation-checklist.md",
                     "skills/sre-rca-author/assets/example-rca.md",
-                    "skills/sre-rca-author/assets/intake_template.yaml"]:
+                    "skills/sre-rca-author/assets/intake_template.yaml",
+                    ".claude-plugin/icon.png"]:
             self.assertIn(rel, EDITION)
 
     def test_scripts_stack_and_bundle_are_excluded(self):
@@ -136,10 +140,14 @@ class DirectoryRules(unittest.TestCase):
     def test_file_count_and_sizes(self):
         self.assertLessEqual(len(EDITION), MAX_FILES)
         for rel, data in EDITION.items():
+            if rel == ICON_REL:
+                continue  # images are exempt from the 256 KiB limit; the icon has its own 2 MB limit (IconStandard)
             self.assertLess(len(data), MAX_FILE_BYTES, rel)
 
     def test_every_file_is_utf8_text_without_shebang_or_nul(self):
         for rel, data in EDITION.items():
+            if rel == ICON_REL:
+                continue  # the one image; checked by IconStandard
             with self.subTest(rel=rel):
                 self.assertNotIn(b"\x00", data)
                 data.decode("utf-8")
@@ -155,7 +163,48 @@ class DirectoryRules(unittest.TestCase):
     def test_only_allowed_text_types(self):
         for rel in EDITION:
             name = Path(rel).name
-            self.assertTrue(name == "LICENSE" or Path(rel).suffix in {".md", ".json", ".yaml", ".yml"}, rel)
+            self.assertTrue(name == "LICENSE" or rel == ICON_REL or Path(rel).suffix in {".md", ".json", ".yaml", ".yml"}, rel)
+
+
+class IconStandard(unittest.TestCase):
+    """The directory's icon standard: square PNG or JPEG, 512 to 2048 px, under 2 MB, no metadata."""
+
+    def test_manifest_names_the_icon_and_the_edition_ships_it(self):
+        manifest = json.loads(EDITION[".claude-plugin/plugin.json"])
+        self.assertEqual(manifest["icon"], "./" + ICON_REL)
+        self.assertIn(ICON_REL, EDITION)
+
+    def test_edition_icon_is_the_source_icon(self):
+        self.assertEqual(EDITION[ICON_REL], b.ICON_FILE.read_bytes())
+
+    def test_square_between_512_and_2048_px(self):
+        width, height, _ = h.png_facts(EDITION[ICON_REL])
+        self.assertEqual(width, height)
+        self.assertTrue(512 <= width <= 2048, width)
+
+    def test_under_two_megabytes(self):
+        self.assertLess(len(EDITION[ICON_REL]), 2 * 1024 * 1024)
+
+    def test_only_critical_chunks_and_nothing_trailing(self):
+        _, _, chunks = h.png_facts(EDITION[ICON_REL])
+        self.assertTrue(set(chunks) <= h.PNG_CRITICAL_CHUNKS, sorted(set(chunks) - h.PNG_CRITICAL_CHUNKS))
+
+    def test_it_is_the_only_binary_in_the_edition(self):
+        for rel, data in EDITION.items():
+            if rel != ICON_REL:
+                data.decode("utf-8")
+
+    def test_missing_icon_file_fails_the_build(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(b.EditionError):
+                b.build_edition(icon_path=Path(d) / "absent.png")
+
+    def test_png_helper_rejects_trailing_bytes_and_non_png(self):
+        good = EDITION[ICON_REL]
+        with self.assertRaises(AssertionError):
+            h.png_facts(good + b"PK\x03\x04")
+        with self.assertRaises(AssertionError):
+            h.png_facts(b"not a png at all")
 
 
 class WriteAndDrift(unittest.TestCase):
