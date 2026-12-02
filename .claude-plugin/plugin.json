@@ -1,0 +1,14 @@
+{
+  "name": "author-your-incident-rca",
+  "version": "0.1.0",
+  "description": "Drafts evidence-grounded, blameless, Google SRE-style RCA and postmortem documents, and checks them with a deterministic validator.",
+  "author": {
+    "name": "ngpayyappilly",
+    "url": "https://github.com/ngpayyappilly"
+  },
+  "homepage": "https://github.com/ngpayyappilly/author-your-incident-rca",
+  "repository": "https://github.com/ngpayyappilly/author-your-incident-rca",
+  "license": "MIT",
+  "keywords": ["sre", "rca", "postmortem", "incident-response", "reliability", "observability"],
+  "skills": ["./sre-rca-author/"]
+}
