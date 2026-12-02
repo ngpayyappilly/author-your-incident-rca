@@ -27,6 +27,8 @@ Work through the draft top to bottom, mark each item pass or fail, fix the failu
 - [ ] Contains numbers (requests, members, minutes), not adjectives.
 - [ ] States SLO impact and error budget burned, with the arithmetic reproducible (objective, period, error rate, duration).
 - [ ] Every figure comes from the evidence ledger or is marked as derived or assumed (see Evidence below).
+- [ ] A line `**Budget calc:** SLO 99.9% / 30d; error rate 29%; duration 44 min; budget 43.2 min; burned 29.5%` is present and the arithmetic holds: budget = period minutes x (1 - SLO); burned = error rate x duration / budget. Each figure is right to within 0.1 min and 1 percentage point.
+- [ ] Any error-budget percentage in the Executive Summary agrees with the burned figure (within 1 point).
 
 ## 4. Incident Timeline
 
@@ -41,7 +43,7 @@ Work through the draft top to bottom, mark each item pass or fail, fix the failu
 - [ ] At least one contributing factor written as `**CF-n name:**`.
 - [ ] At least 80% of substantive lines in section 5 carry an `[E-nnn]` citation or an `[ASSUMPTION]` / `[UNVERIFIED]` tag.
 - [ ] `5.4 Five Whys` reaches a changeable system or process condition and explains detection and mitigation delay, not only the failure.
-- [ ] `5.5 Hypotheses Considered` has at least three hypotheses (Full tier; two for Standard), including ruled-out ones with the evidence that excluded them.
+- [ ] `5.5 Hypotheses Considered` has at least three hypothesis rows (Full tier; two for Standard), including ruled-out ones with the evidence that excluded them.
 
 ## 6. Detection and Response Analysis
 
@@ -51,7 +53,7 @@ Work through the draft top to bottom, mark each item pass or fail, fix the failu
 ## 7. Action Items
 
 - [ ] Table columns exactly: `ID | Action | Type | Addresses | Owner | Priority | Due | Tracking`.
-- [ ] Each row: ID `A-n`; Type is Prevent, Detect or Mitigate; Addresses names at least one `CF-n` that exists in 5.2; Owner is a specific team or role (not "TBD", "everyone", "team"); Priority P0, P1 or P2; Due is `YYYY-MM-DD` and after the incident; Tracking is a ticket ID or `TO-CREATE`.
+- [ ] Each row: ID `A-n`; Type is Prevent, Detect or Mitigate; Addresses names at least one `CF-n` that exists in 5.2; Owner is a specific team or role (not "TBD", "everyone", "team"); Priority P0, P1 or P2; Due is a real `YYYY-MM-DD` date on or after the resolved date, within 30 days of it for P0 and 90 for P1 (split the action or lower the priority if it cannot be); Tracking is a ticket ID or `TO-CREATE`.
 - [ ] Actions are specific and testable. "Improve monitoring" fails; "Add multi-window burn-rate alerts (1h/5m at 14.4x) routed to X" passes.
 - [ ] Every `CF-n` appears in some row's Addresses, or is listed under **Accepted risks** with a rationale and an approver.
 - [ ] A strong RCA has at least one action of each type: Prevent, Detect, Mitigate.

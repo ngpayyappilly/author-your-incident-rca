@@ -2,7 +2,8 @@
 """Deterministic quality gate for RCA documents produced by the sre-rca-author skill.
 
 Usage:
-    python validate_rca.py rca.md [--json report.json] [--tier full|lite] [--ttm-from detected|impact_start] [--strict]
+    python validate_rca.py rca.md [--json report.json] [--tier full|standard|lite|auto]
+                                 [--ttm-from detected|impact_start] [--strict] [--evidence-dir DIR]
 
 Exit code 0 = no errors (warnings allowed), 1 = errors found, 2 = usage/file error.
 Standard library only.
@@ -11,7 +12,8 @@ import argparse
 import json
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 ISO = r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?Z"
 ISO_RE = re.compile(ISO)
@@ -31,7 +33,30 @@ SECTIONS = [
     ("9", "SRE Reliability Principles Review"),
     ("10", "Appendix and Sign-Off"),
 ]
-LITE_REQUIRED = {"1", "2", "3", "4", "5", "6", "7"}
+# Sections each tier must contain. Lite may leave out 8 and 9 or mark them "Not assessed (Lite)";
+# it still needs 10 because cited evidence has to resolve to the ledger.
+LITE_REQUIRED = {"1", "2", "3", "4", "5", "6", "7", "10"}
+LITE_NOT_ASSESSED_RE = re.compile(r"^\s*not assessed \(lite\)", re.I)
+MIN_HYPOTHESES = {"full": 3, "standard": 2, "lite": 0}
+TIER_BY_SEVERITY = {"P1": "full", "P2": "standard", "P3": "lite", "P4": "lite"}
+TIERS = ("full", "standard", "lite")
+
+# Action-item due-date sanity: days after the Resolved date by which an action of this priority is due.
+MAX_DUE_DAYS = {"P0": 30, "P1": 90}
+
+# Error budget line in Section 3.
+BUDGET_LABEL_RE = re.compile(r"\*\*Budget calc:?\*\*(.*)", re.I)
+BUDGET_FIELDS = {
+    "slo": re.compile(r"\bSLO\s+(\d+(?:\.\d+)?)\s*%", re.I),
+    "period": re.compile(r"/\s*(\d+(?:\.\d+)?)\s*(?:d|days?)\b", re.I),
+    "rate": re.compile(r"\berror rate\s+(\d+(?:\.\d+)?)\s*%", re.I),
+    "duration": re.compile(r"\bduration\s+(\d[^;]*)", re.I),
+    "budget": re.compile(r"\bbudget\s+(\d[^;]*)", re.I),
+    "burned": re.compile(r"\bburned\s+(\d+(?:\.\d+)?)\s*%", re.I),
+}
+BUDGET_TOLERANCE_POINTS = 1.0   # percentage points
+BUDGET_TOLERANCE_MINUTES = 0.1
+
 
 # Metric definitions. TTM is measured from Detected by default; --ttm-from impact_start
 # measures it from Impact Start instead.
@@ -313,6 +338,104 @@ def table_rows(sec_lines):
     return tables
 
 
+def resolve_tier(text, tier):
+    """'auto' picks the tier from the Severity row (P1 full, P2 standard, P3/P4 lite); default full."""
+    if tier != "auto":
+        return tier
+    m = re.search(r"^\|\s*Severity\s*\|\s*(P[1-4])\s*\|", text, re.M)
+    return TIER_BY_SEVERITY.get(m.group(1), "full") if m else "full"
+
+
+def check_budget(r, secs):
+    """Recompute the error-budget figures from the '**Budget calc:**' line in Section 3."""
+    section = secs["3"]
+    line_no, rest = None, None
+    for i, ln in enumerate(section["lines"]):
+        m = BUDGET_LABEL_RE.search(ln)
+        if m:
+            line_no, rest = section["start"] + 2 + i, m.group(1)
+            break
+    if rest is None:
+        r.warn("BUDGET_UNSTRUCTURED",
+               "Section 3 has no '**Budget calc:**' line, so the error-budget figure cannot be checked; add e.g. "
+               "'**Budget calc:** SLO 99.9% / 30d; error rate 29%; duration 44 min; budget 43.2 min; burned 29.5%'")
+        return None
+    found, missing = {}, []
+    for key, rx in BUDGET_FIELDS.items():
+        m = rx.search(rest)
+        if not m:
+            missing.append(key)
+        elif key in ("duration", "budget"):
+            minutes = parse_duration(m.group(1))
+            if minutes is None:
+                missing.append(key)
+            else:
+                found[key] = minutes
+        else:
+            found[key] = float(m.group(1))
+    if missing:
+        r.err("BUDGET_INCOMPLETE",
+              f"Budget calc line is missing or has unreadable: {', '.join(missing)} "
+              "(need SLO, /period in days, error rate, duration, budget, burned)", line_no)
+        return None
+    if not (0 < found["slo"] < 100) or found["period"] <= 0 or found["duration"] <= 0 or found["rate"] <= 0:
+        r.err("BUDGET_INCOMPLETE", "Budget calc values must be positive and the SLO must be between 0 and 100", line_no)
+        return None
+    allowed = found["period"] * 1440 * (1 - found["slo"] / 100)
+    burned = found["rate"] / 100 * found["duration"] / allowed * 100
+    r.info["budget"] = {"allowed_bad_minutes": round(allowed, 2), "burned_percent": round(burned, 2)}
+    if abs(allowed - found["budget"]) > BUDGET_TOLERANCE_MINUTES:
+        r.err("BUDGET_MISMATCH",
+              f"Budget is {found['budget']:g} min in Section 3 but SLO {found['slo']:g}% over {found['period']:g} days "
+              f"allows {allowed:.1f} min", line_no)
+    if abs(burned - found["burned"]) > BUDGET_TOLERANCE_POINTS:
+        r.err("BUDGET_MISMATCH",
+              f"Burned is {found['burned']:g}% in Section 3 but {found['rate']:g}% errors for {found['duration']:g} min "
+              f"against {allowed:.1f} min allowed gives {burned:.1f}%", line_no)
+    return burned
+
+
+def check_budget_in_summary(r, secs, burned):
+    """The executive summary's error-budget percentage should agree with the computed figure."""
+    for sentence in split_sentences(" ".join(secs["2"]["lines"])):
+        if "budget" not in sentence.lower():
+            continue
+        pcts = [float(x) for x in re.findall(r"(\d+(?:\.\d+)?)\s*%", sentence)]
+        if not pcts:
+            continue  # mentions the budget without a figure; keep looking
+        if not any(abs(p - burned) <= BUDGET_TOLERANCE_POINTS for p in pcts):
+            r.warn("BUDGET_SUMMARY_MISMATCH",
+                   f"Executive summary says {', '.join(f'{p:g}%' for p in pcts)} of the error budget but "
+                   f"Section 3's calculation gives {burned:.1f}%: '{sentence.strip()[:80]}'")
+        return
+
+
+def count_hypotheses(body_lines):
+    """Number of H-n rows in the hypotheses table of Section 5."""
+    count = 0
+    for header, rows, _ in table_rows(body_lines):
+        if header and header[0] == "ID" and any(h.lower().startswith("hypothesis") for h in header):
+            count += sum(1 for cells, _ in rows if cells and re.fullmatch(r"H-\d+", cells[0]))
+    return count
+
+
+def check_evidence_files(r, records, evidence_dir):
+    """Every ledger row except a 'collection gap' needs a raw-output file E-nnn.* in evidence_dir."""
+    directory = Path(evidence_dir)
+    if not directory.is_dir():
+        r.err("EVIDENCE_FILE_MISSING", f"Evidence directory '{evidence_dir}' does not exist")
+        return
+    present = {p.name.split(".")[0] for p in directory.iterdir() if p.is_file()}
+    checked = 0
+    for rec in records:
+        if "collection gap" in rec.get("Key Finding", "").lower():
+            continue
+        checked += 1
+        if rec["ID"] not in present:
+            r.err("EVIDENCE_FILE_MISSING", f"{rec['ID']} has no raw-output file {rec['ID']}.* in {evidence_dir}")
+    r.info["evidence_files_checked"] = checked
+
+
 def check_prose_metrics(r, section, computed):
     """Compare the '**TTD / TTA / TTM / TTR:**' line in Section 6 with the metadata timestamps."""
     line_no, rest = None, None
@@ -341,8 +464,10 @@ def check_prose_metrics(r, section, computed):
                   f"({start} to {end})", line_no)
 
 
-def check(text, tier, ttm_from="detected", strict=False):
+def check(text, tier, ttm_from="detected", strict=False, evidence_dir=None):
+    tier = resolve_tier(text, tier)
     r = Report()
+    r.info["tier"] = tier
     lines = text.splitlines()
 
     # Placeholders
@@ -358,7 +483,7 @@ def check(text, tier, ttm_from="detected", strict=False):
 
     # Required sections
     for num, title in SECTIONS:
-        required = tier == "full" or num in LITE_REQUIRED
+        required = tier != "lite" or num in LITE_REQUIRED
         if num not in secs:
             if required:
                 r.err("SECTION_MISSING", f"Missing section '## {num}. {title}'")
@@ -366,6 +491,8 @@ def check(text, tier, ttm_from="detected", strict=False):
         if secs[num]["title"].lower() != title.lower():
             r.warn("SECTION_TITLE", f"Section {num} titled '{secs[num]['title']}', expected '{title}'", secs[num]["start"] + 1)
         body = "\n".join(secs[num]["lines"]).strip()
+        if tier == "lite" and num not in LITE_REQUIRED and LITE_NOT_ASSESSED_RE.match(body):
+            continue
         if len(body) < 20:
             r.err("SECTION_EMPTY", f"Section {num} ({title}) is empty")
 
@@ -418,6 +545,9 @@ def check(text, tier, ttm_from="detected", strict=False):
             r.err("IMPACT_UNQUANTIFIED", "Impact Analysis contains no numbers")
         if not re.search(r"(error budget|budget)", body, re.I):
             r.warn("IMPACT_NO_BUDGET", "Impact Analysis does not mention error budget burn")
+        burned = check_budget(r, secs)
+        if burned is not None and "2" in secs:
+            check_budget_in_summary(r, secs, burned)
 
     # Timeline
     if "4" in secs:
@@ -455,11 +585,19 @@ def check(text, tier, ttm_from="detected", strict=False):
         cf_ids = set(re.findall(r"\*\*(CF-\d+)\b", body))
         if not cf_ids:
             r.err("CF_MISSING", "No contributing factors (**CF-n ...**) found in Section 5")
-        if tier == "full":
+        if tier in ("full", "standard"):
             if not re.search(r"###\s+5\.4", body):
                 r.warn("FIVE_WHYS", "No '5.4 Five Whys' subsection found")
             if not re.search(r"###\s+5\.5", body):
                 r.warn("HYPOTHESES", "No '5.5 Hypotheses Considered' subsection found")
+        wanted = MIN_HYPOTHESES[tier]
+        if wanted:
+            have = count_hypotheses(body_lines)
+            r.info["hypotheses"] = have
+            if have < wanted:
+                r.warn("HYPOTHESES_TOO_FEW",
+                       f"Section 5.5 lists {have} hypothesis row(s); the {tier} tier expects at least {wanted}, "
+                       "including one you consider unlikely and the ones you ruled out")
 
         claims = [
             (i, ln) for i, ln in enumerate(body_lines)
@@ -523,6 +661,21 @@ def check(text, tier, ttm_from="detected", strict=False):
                         r.err("ACTION_PRIORITY", f"{aid}: Priority must be P0, P1, or P2", ln)
                     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", due):
                         r.err("ACTION_DUE", f"{aid}: Due must be YYYY-MM-DD", ln)
+                    elif RESOLVED in ts_map:
+                        try:
+                            due_date = datetime.strptime(due, "%Y-%m-%d").date()
+                        except ValueError:
+                            r.err("ACTION_DUE", f"{aid}: Due '{due}' is not a real date", ln)
+                        else:
+                            resolved_date = ts_map[RESOLVED].date()
+                            if due_date < resolved_date:
+                                r.err("ACTION_DUE_BEFORE_INCIDENT",
+                                      f"{aid}: due {due} is before the incident was resolved ({resolved_date})", ln)
+                            elif pri in MAX_DUE_DAYS and due_date > resolved_date + timedelta(days=MAX_DUE_DAYS[pri]):
+                                r.warn("ACTION_DUE_TOO_FAR",
+                                       f"{aid}: {pri} action is due {(due_date - resolved_date).days} days after "
+                                       f"resolution; {pri} actions are expected within {MAX_DUE_DAYS[pri]} days "
+                                       "(split it, or lower the priority)", ln)
                     if not trk or trk.lower() in {"tbd", "-", "n/a"}:
                         r.err("ACTION_TRACKING", f"{aid}: needs a tracking ID or TO-CREATE", ln)
                     if VAGUE_ACTION_START.match(act) and not MEASURABLE_HINT.search(act):
@@ -550,6 +703,8 @@ def check(text, tier, ttm_from="detected", strict=False):
         ledger = check_ledger_fields(r, records, ts_map.get("Impact Start (UTC)"))
         if not ledger:
             r.err("LEDGER_MISSING", "Evidence Ledger (10.1) has no E-nnn rows")
+        if evidence_dir is not None:
+            check_evidence_files(r, records, evidence_dir)
     cited = set()
     for sec_no in ["1", "2", "3", "4", "5", "6", "7", "8", "9"]:
         if sec_no in secs:
@@ -584,11 +739,14 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("path")
     ap.add_argument("--json", dest="json_out")
-    ap.add_argument("--tier", choices=["full", "lite"], default="full")
+    ap.add_argument("--tier", choices=[*TIERS, "auto"], default="full",
+                    help="full (default), standard, lite, or auto (from Severity: P1 full, P2 standard, P3/P4 lite)")
     ap.add_argument("--strict", action="store_true",
                     help="treat untraced numbers in cited sentences as errors instead of warnings")
     ap.add_argument("--ttm-from", choices=["detected", "impact_start"], default="detected",
                     help="start point for TTM (default: detected)")
+    ap.add_argument("--evidence-dir", dest="evidence_dir",
+                    help="directory of raw evidence files; every ledger row needs E-nnn.* in it")
     args = ap.parse_args()
     try:
         text = open(args.path, encoding="utf-8").read()
@@ -596,7 +754,7 @@ def main():
         print(f"cannot read {args.path}: {e}", file=sys.stderr)
         return 2
 
-    rep = check(text, args.tier, args.ttm_from, strict=args.strict)
+    rep = check(text, args.tier, args.ttm_from, strict=args.strict, evidence_dir=args.evidence_dir)
     result = {
         "file": args.path,
         "tier": args.tier,

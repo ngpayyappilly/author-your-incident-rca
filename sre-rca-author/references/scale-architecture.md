@@ -46,11 +46,11 @@ Invalidate when older than 30 days or when the architecture marker changes. A wo
 |---|---|---|---|---|
 | Full | P1, repeat incidents, customer-visible SLO breach | Full change scan, traces, dependency cross-check, baseline week | ≥3 hypotheses, branching Five Whys | All 10 sections |
 | Standard | P2 | Golden signals, change scan, logs | ≥2 hypotheses, single Five Whys chain | All 10 sections, shorter |
-| Lite | P3, near-misses | Alerts, change scan, one log query | Primary hypothesis, ruled-out list optional | Sections 1-7, others marked "Not assessed (Lite)" |
+| Lite | P3, near-misses | Alerts, change scan, one log query | Primary hypothesis, ruled-out list optional | Sections 1-7 and 10 (the evidence ledger and sign-off); 8 and 9 may be left out or marked "Not assessed (Lite)" |
 
 Set a per-incident budget (query count, wall-clock, tokens) per tier. When the budget is hit, finish the draft with what exists, lower Draft Confidence, and list the gaps in Open Questions. A bounded, honest draft beats an unbounded one.
 
-Note: the validator's required sections apply to Full and Standard. For Lite, run with `--tier lite`.
+Note: the validator's required sections apply to Full and Standard. Run it with `--tier full`, `--tier standard` or `--tier lite`, or `--tier auto` to pick from the Severity row (P1 full, P2 standard, P3 and P4 lite). Lite still requires section 10 because cited evidence must resolve to the ledger. The hypothesis minimum is 3 for Full and 2 for Standard (a warning).
 
 ## 4. Isolation and failure handling
 

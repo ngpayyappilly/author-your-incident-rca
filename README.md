@@ -124,10 +124,10 @@ Validate any draft yourself:
 
 ```bash
 python sre-rca-author/scripts/validate_rca.py path/to/rca.md --json report.json
-# exit 0 = pass, 1 = errors, 2 = file error;  --tier lite for P3 / near-miss drafts;  --strict to fail on untraced numbers;  --ttm-from impact_start to measure TTM from impact start
+# exit 0 = pass, 1 = errors, 2 = file error;  --tier lite for P3 / near-miss drafts;  --strict to fail on untraced numbers;  --tier standard|auto;  --evidence-dir DIR to require a raw file per ledger row;  --ttm-from impact_start to measure TTM from impact start
 ```
 
-The validator checks required sections, anchor timestamps and ordering, evidence coverage and dangling citations, root-cause and trigger statements, blameless language, action-item completeness, factor-to-action coverage, unresolved placeholders, and a pre-approved sign-off block. It traces numbers in cited sentences back to the cited ledger row (a warning, or an error with `--strict`) and checks the ledger's own fields. It also computes TTD / TTA / TTM / TTR from the metadata and fails the draft when the figures written in Section 6 disagree, so prose and timestamps cannot drift apart. TTM counts from detection by default; use `--ttm-from impact_start` to count it from impact start.
+The validator checks required sections, anchor timestamps and ordering, evidence coverage and dangling citations, root-cause and trigger statements, blameless language, action-item completeness, factor-to-action coverage, unresolved placeholders, and a pre-approved sign-off block. It recomputes the error-budget arithmetic from the `**Budget calc:**` line, checks action due dates against the resolved date, and with `--evidence-dir` requires a raw-output file for each ledger row. It traces numbers in cited sentences back to the cited ledger row (a warning, or an error with `--strict`) and checks the ledger's own fields. It also computes TTD / TTA / TTM / TTR from the metadata and fails the draft when the figures written in Section 6 disagree, so prose and timestamps cannot drift apart. TTM counts from detection by default; use `--ttm-from impact_start` to count it from impact start.
 
 ## Development
 
