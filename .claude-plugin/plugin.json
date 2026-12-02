@@ -9,6 +9,10 @@
   "homepage": "https://github.com/ngpayyappilly/author-your-incident-rca",
   "repository": "https://github.com/ngpayyappilly/author-your-incident-rca",
   "license": "MIT",
+  "documentationUrl": "https://github.com/ngpayyappilly/author-your-incident-rca/blob/main/docs/index.md",
+  "supportUrl": "https://github.com/ngpayyappilly/author-your-incident-rca/blob/main/SUPPORT.md",
+  "privacyPolicyUrl": "https://github.com/ngpayyappilly/author-your-incident-rca/blob/main/PRIVACY.md",
+  "termsOfServiceUrl": "https://github.com/ngpayyappilly/author-your-incident-rca/blob/main/TERMS.md",
   "keywords": ["sre", "rca", "postmortem", "incident-response", "reliability", "observability"],
   "icon": "./.claude-plugin/icon.png",
   "skills": ["./sre-rca-author/"]

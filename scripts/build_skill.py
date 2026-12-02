@@ -193,6 +193,19 @@ def transform_skill_md(text):
     return text
 
 
+EDITION_LINKS = (
+    ("documentationUrl", "Documentation"),
+    ("supportUrl", "Support"),
+    ("privacyPolicyUrl", "Privacy Policy"),
+    ("termsOfServiceUrl", "Terms of Service"),
+)
+
+
+def _edition_links(manifest):
+    lines = [f"- [{label}]({manifest[key]})\n" for key, label in EDITION_LINKS if manifest.get(key)]
+    return ("## Documentation, support, privacy and terms\n\n" + "".join(lines) + "\n") if lines else ""
+
+
 def edition_readme(manifest):
     return (
         f"# {manifest['name']}\n\n"
@@ -206,6 +219,7 @@ def edition_readme(manifest):
         "- It does not include `assets/stack.md`, which describes one organisation's tooling. The skill probes the "
         "session for connectors by capability when that file is absent.\n\n"
         f"The full skill, the validator and the tests are at {manifest['repository']}.\n\n"
+        + _edition_links(manifest) +
         f"License: {manifest['license']}.\n"
     )
 

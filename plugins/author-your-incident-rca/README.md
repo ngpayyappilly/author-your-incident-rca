@@ -11,4 +11,11 @@ This folder is the **plugin-directory edition** of the `sre-rca-author` skill. I
 
 The full skill, the validator and the tests are at https://github.com/ngpayyappilly/author-your-incident-rca.
 
+## Documentation, support, privacy and terms
+
+- [Documentation](https://github.com/ngpayyappilly/author-your-incident-rca/blob/main/docs/index.md)
+- [Support](https://github.com/ngpayyappilly/author-your-incident-rca/blob/main/SUPPORT.md)
+- [Privacy Policy](https://github.com/ngpayyappilly/author-your-incident-rca/blob/main/PRIVACY.md)
+- [Terms of Service](https://github.com/ngpayyappilly/author-your-incident-rca/blob/main/TERMS.md)
+
 License: MIT.
