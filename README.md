@@ -40,6 +40,8 @@ sre-rca-author/
 
 **Claude (claude.ai / Claude Code):** download `sre-rca-author.skill` from this repo, or copy the `sre-rca-author/` folder into your skills directory (for Claude Code, `~/.claude/skills/`).
 
+**Claude Code plugin:** the repository root is also a valid plugin. `.claude-plugin/plugin.json` exposes the skill from the `sre-rca-author/` folder, so the folder layout is unchanged. Check it with `claude plugin validate .` (add `--strict` to fail on warnings). To list it in a marketplace, add a `.claude-plugin/marketplace.json`; see the Claude Code plugin documentation.
+
 `sre-rca-author.skill` is generated from the `sre-rca-author/` folder, never edited by hand. After changing anything under that folder, rebuild it and commit the result:
 
 ```bash
