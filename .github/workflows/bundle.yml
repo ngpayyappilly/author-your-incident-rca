@@ -24,7 +24,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Lint SKILL.md front matter and check the .skill bundle is current
+      - name: Lint SKILL.md front matter; check the .skill bundle and the plugin-directory edition are current
         run: python scripts/build_skill.py --check
-      - name: Bundle script tests
-        run: python -m unittest discover -s tests -p 'test_build_skill.py' -v
+      - name: Bundle and edition build tests
+        run: python -m unittest discover -s tests -p 'test_build_*.py' -v

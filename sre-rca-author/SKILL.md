@@ -100,6 +100,8 @@ python scripts/validate_rca.py path/to/rca.md --json report.json
 
 The validator checks required sections, metadata and anchor timestamps, timeline order, evidence coverage and dangling citations, root-cause and trigger statements, blameless language, action-item completeness, factor-to-action coverage, and unresolved placeholders. It exits non-zero on errors.
 
+If you cannot run Python, go through `references/manual-validation-checklist.md` instead and say the draft was checked by hand, not by the script.
+
 Fix errors and re-run, at most three loops. If errors remain, ship the draft with the residual errors listed at the top of the handoff rather than papering over them. Warnings do not block, but read each one: they point at the places a reviewer will push back.
 
 ### Phase 8: Handoff to the RCA owner
@@ -135,6 +137,7 @@ When asked for many RCAs (a backlog, a month of P1/P2s, a recurring weekly run),
 | `references/analysis-playbook.md` | Phase 4: bottleneck methods, causal taxonomy, Five Whys rules |
 | `references/rca-template.md` | Phase 6: the exact document structure |
 | `references/quality-and-blameless.md` | Phase 6-7: language rewrites and review rubric |
+| `references/manual-validation-checklist.md` | Phase 7 when you cannot run the validator script |
 | `references/scale-architecture.md` | Batch runs, caching, cost control, fleet metrics |
 | `assets/example-rca.md` | A complete, validator-clean example to calibrate depth and tone |
 | `scripts/validate_rca.py` | Phase 7: deterministic quality gate |

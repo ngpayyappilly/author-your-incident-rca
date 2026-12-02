@@ -1,15 +1,22 @@
 #!/usr/bin/env python3
-"""Build sre-rca-author.skill from the sre-rca-author/ folder, deterministically.
+"""Build the distributable forms of the sre-rca-author skill, deterministically.
+
+Two outputs are generated from the sre-rca-author/ folder and committed:
+
+  sre-rca-author.skill                     full skill bundle (includes the validator script)
+  plugins/author-your-incident-rca/        plugin-directory edition: text only, no scripts,
+                                           no organisation-specific stack.md
 
 Usage:
-    python scripts/build_skill.py            # lint SKILL.md, then (re)write sre-rca-author.skill
-    python scripts/build_skill.py --check    # lint, then fail (exit 1) if the committed bundle is stale
+    python scripts/build_skill.py            # lint SKILL.md, then (re)write both outputs
+    python scripts/build_skill.py --check    # lint, then fail (exit 1) if either is stale
     python scripts/build_skill.py --lint     # lint SKILL.md front matter only
 
-Output is byte-reproducible: sorted entries, fixed timestamps and permissions.
-Exit codes: 0 ok, 1 lint failure or stale bundle, 2 usage/IO error. Standard library only.
+Output is byte-reproducible. Exit codes: 0 ok, 1 lint failure or stale output,
+2 usage/IO error. Standard library only.
 """
 import argparse
+import json
 import re
 import sys
 import zipfile
@@ -25,6 +32,26 @@ EXCLUDE_DIRS = {"__pycache__", "evidence", "service-profiles", ".git", ".pytest_
 EXCLUDE_NAMES = {".DS_Store", "Thumbs.db"}
 EXCLUDE_SUFFIXES = {".pyc", ".pyo"}
 DESCRIPTION_MAX = 1024
+
+# Plugin-directory edition. The directory accepts scripts and other restricted files only from
+# Verified organizations, and it scans just the folder submitted as the plugin path, so the
+# edition is a separate text-only folder generated from the skill.
+PLUGIN_NAME = "author-your-incident-rca"
+PLUGIN_DIR = REPO / "plugins" / PLUGIN_NAME
+ROOT_MANIFEST = REPO / ".claude-plugin" / "plugin.json"
+LICENSE_FILE = REPO / "LICENSE"
+EDITION_SKILL_PREFIX = f"skills/{SKILL_NAME}"
+EDITION_EXCLUDE_DIRS = {"scripts"}
+EDITION_EXCLUDE_FILES = {"assets/stack.md"}
+EDITION_EXCLUDE_SUFFIXES = {".py"}
+EDITION_DESCRIPTION = (
+    "Drafts evidence-grounded, blameless, Google SRE-style RCA and postmortem documents, "
+    "and checks them against a manual validation checklist."
+)
+
+
+class EditionError(Exception):
+    """The skill text no longer matches what the edition transform expects."""
 
 
 def lint_front_matter(source_dir):
@@ -105,10 +132,146 @@ def describe_drift(bundle_path, source_dir):
     return lines
 
 
+def _replace_once(text, old, new, label):
+    count = text.count(old)
+    if count != 1:
+        raise EditionError(f"edition transform '{label}': expected its target exactly once in SKILL.md, found {count}")
+    return text.replace(old, new, 1)
+
+
+EDITION_NOTE = (
+    "> **Directory edition.** This edition of the skill ships as text only, so it does not include "
+    "`scripts/validate_rca.py` or the organisation-specific `assets/stack.md`. Wherever the instructions "
+    "say to run the validator, check the draft by hand with `references/manual-validation-checklist.md` "
+    "instead. The full version, with the validator and its tests, is in the project repository linked from "
+    "the plugin README; do not download or run code from there unless the user asks you to.\n\n"
+)
+
+MANUAL_PHASE_7 = (
+    "This edition does not include the validator script, so check the draft by hand against "
+    "`references/manual-validation-checklist.md`. It covers the same checks: required sections, metadata and "
+    "anchor timestamps, timeline order, evidence coverage and dangling citations, root-cause and trigger "
+    "statements, blameless language, action-item completeness, factor-to-action coverage, and unresolved "
+    "placeholders. Say in the handoff that the draft was checked by hand, not by the script.\n\n"
+)
+
+
+def transform_skill_md(text):
+    """SKILL.md for the plugin-directory edition. Every substitution must match exactly once."""
+    text = _replace_once(text, "# SRE RCA Author\n\n", "# SRE RCA Author\n\n" + EDITION_NOTE, "edition note")
+    text = _replace_once(
+        text,
+        "Deterministic checks live in `scripts/validate_rca.py` rather than in prose instructions, "
+        "because instructions drift and scripts do not.",
+        "In the full repository, deterministic checks live in a validator script rather than in prose "
+        "instructions, because instructions drift and scripts do not. This edition replaces the script with "
+        "`references/manual-validation-checklist.md`.",
+        "design note",
+    )
+    start = text.index("```bash\npython scripts/validate_rca.py") if "```bash\npython scripts/validate_rca.py" in text else -1
+    end_marker = "say the draft was checked by hand, not by the script.\n\n"
+    end = text.find(end_marker)
+    if start < 0 or end < 0 or end < start or text.count("```bash\npython scripts/validate_rca.py") != 1:
+        raise EditionError("edition transform 'phase 7': validator block not found exactly once in SKILL.md")
+    text = text[:start] + MANUAL_PHASE_7 + text[end + len(end_marker):]
+    text = _replace_once(
+        text,
+        "Fix errors and re-run, at most three loops. If errors remain, ship the draft with the residual errors "
+        "listed at the top of the handoff rather than papering over them. Warnings do not block, but read each "
+        "one: they point at the places a reviewer will push back.",
+        "Fix failures and re-check, at most three passes. If failures remain, ship the draft with them listed "
+        "at the top of the handoff rather than papering over them.",
+        "phase 7 repair loop",
+    )
+    text = _replace_once(
+        text,
+        "| `assets/stack.md` | Phase 1-2: this org's tools, access paths, conventions, and known access gaps |\n",
+        "", "stack.md row")
+    text = _replace_once(
+        text, "| `scripts/validate_rca.py` | Phase 7: deterministic quality gate |\n", "", "validator row")
+    return text
+
+
+def edition_readme(manifest):
+    return (
+        f"# {manifest['name']}\n\n"
+        f"{EDITION_DESCRIPTION}\n\n"
+        "This folder is the **plugin-directory edition** of the `sre-rca-author` skill. It is generated from the "
+        "skill in the project repository and contains text files only: the workflow, the references, the RCA "
+        "template, an intake template and a fictional worked example.\n\n"
+        "## What differs from the full repository\n\n"
+        "- It does not include the validator script (`validate_rca.py`) or its tests. Phase 7 uses "
+        "`skills/sre-rca-author/references/manual-validation-checklist.md` instead.\n"
+        "- It does not include `assets/stack.md`, which describes one organisation's tooling. The skill probes the "
+        "session for connectors by capability when that file is absent.\n\n"
+        f"The full skill, the validator and the tests are at {manifest['repository']}.\n\n"
+        f"License: {manifest['license']}.\n"
+    )
+
+
+def build_edition(source_dir=None, manifest_path=None, license_path=None):
+    """The plugin-directory edition as {relative posix path: bytes}."""
+    source_dir = source_dir or SOURCE_DIR
+    manifest = json.loads((manifest_path or ROOT_MANIFEST).read_text(encoding="utf-8"))
+    files = {}
+    for arcname, path in collect_files(source_dir):
+        rel = arcname.split("/", 1)[1]
+        parts = rel.split("/")
+        if parts[0] in EDITION_EXCLUDE_DIRS and len(parts) > 1:
+            continue
+        if rel in EDITION_EXCLUDE_FILES or path.suffix in EDITION_EXCLUDE_SUFFIXES:
+            continue
+        data = path.read_bytes()
+        if rel == "SKILL.md":
+            data = transform_skill_md(data.decode("utf-8")).encode("utf-8")
+        files[f"{EDITION_SKILL_PREFIX}/{rel}"] = data
+    plugin_manifest = {k: v for k, v in manifest.items() if k != "skills"}  # default skills/ scan finds it
+    plugin_manifest["description"] = EDITION_DESCRIPTION  # the edition has no validator script
+    files[".claude-plugin/plugin.json"] = (json.dumps(plugin_manifest, indent=2) + "\n").encode("utf-8")
+    files["README.md"] = edition_readme(manifest).encode("utf-8")
+    files["LICENSE"] = (license_path or LICENSE_FILE).read_bytes()
+    return dict(sorted(files.items()))
+
+
+def _existing_files(directory):
+    if not directory.is_dir():
+        return {}
+    return {p.relative_to(directory).as_posix(): p for p in sorted(directory.rglob("*")) if p.is_file() or p.is_symlink()}
+
+
+def describe_edition_drift(expected, directory=None):
+    directory = directory or PLUGIN_DIR
+    actual = _existing_files(directory)
+    lines = []
+    for n in sorted(expected.keys() - actual.keys()):
+        lines.append(f"missing from edition: {n}")
+    for n in sorted(actual.keys() - expected.keys()):
+        lines.append(f"stale file in edition: {n}")
+    for n in sorted(expected.keys() & actual.keys()):
+        if actual[n].is_symlink() or actual[n].read_bytes() != expected[n]:
+            lines.append(f"content differs: {n}")
+    return lines
+
+
+def write_edition(expected, directory=None):
+    """Write the edition and remove files that are no longer part of it (only inside `directory`)."""
+    directory = (directory or PLUGIN_DIR).resolve()
+    for rel, data in expected.items():
+        target = directory / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+    for rel, path in _existing_files(directory).items():
+        if rel not in expected:
+            path.unlink()
+    for sub in sorted((p for p in directory.rglob("*") if p.is_dir()), reverse=True):
+        if not any(sub.iterdir()):
+            sub.rmdir()
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     group = ap.add_mutually_exclusive_group()
-    group.add_argument("--check", action="store_true", help="fail if the committed bundle differs from a fresh build")
+    group.add_argument("--check", action="store_true", help="fail if a committed output differs from a fresh build")
     group.add_argument("--lint", action="store_true", help="only lint SKILL.md front matter")
     args = ap.parse_args(argv)
 
@@ -123,25 +286,42 @@ def main(argv=None):
 
     try:
         fresh = build_bytes(SOURCE_DIR)
+        edition = build_edition()
     except OSError as e:
         print(f"cannot read sources: {e}", file=sys.stderr)
         return 2
+    except EditionError as e:
+        print(f"EDITION  {e}", file=sys.stderr)
+        return 1
 
     if args.check:
+        status = 0
         current = BUNDLE.read_bytes() if BUNDLE.is_file() else None
         if current == fresh:
             print(f"{BUNDLE.name} is up to date ({len(collect_files(SOURCE_DIR))} files)")
-            return 0
-        print(f"{BUNDLE.name} is out of date. Run: python scripts/build_skill.py", file=sys.stderr)
-        try:
-            for line in describe_drift(BUNDLE, SOURCE_DIR):
+        else:
+            status = 1
+            print(f"{BUNDLE.name} is out of date. Run: python scripts/build_skill.py", file=sys.stderr)
+            try:
+                for line in describe_drift(BUNDLE, SOURCE_DIR):
+                    print(f"  {line}", file=sys.stderr)
+            except zipfile.BadZipFile:
+                print("  committed bundle is not a valid zip", file=sys.stderr)
+        drift = describe_edition_drift(edition)
+        if not drift:
+            print(f"{PLUGIN_DIR.relative_to(REPO).as_posix()}/ is up to date ({len(edition)} files)")
+        else:
+            status = 1
+            print(f"{PLUGIN_DIR.relative_to(REPO).as_posix()}/ is out of date. Run: python scripts/build_skill.py",
+                  file=sys.stderr)
+            for line in drift:
                 print(f"  {line}", file=sys.stderr)
-        except zipfile.BadZipFile:
-            print("  committed bundle is not a valid zip", file=sys.stderr)
-        return 1
+        return status
 
     BUNDLE.write_bytes(fresh)
     print(f"wrote {BUNDLE.name}: {len(collect_files(SOURCE_DIR))} files, {len(fresh)} bytes")
+    write_edition(edition)
+    print(f"wrote {PLUGIN_DIR.relative_to(REPO).as_posix()}/: {len(edition)} files")
     return 0
 
 

@@ -42,14 +42,16 @@ sre-rca-author/
 
 **Claude Code plugin:** the repository root is also a valid plugin. `.claude-plugin/plugin.json` exposes the skill from the `sre-rca-author/` folder, so the folder layout is unchanged. Check it with `claude plugin validate .` (add `--strict` to fail on warnings). To list it in a marketplace, add a `.claude-plugin/marketplace.json`; see the Claude Code plugin documentation.
 
-`sre-rca-author.skill` is generated from the `sre-rca-author/` folder, never edited by hand. After changing anything under that folder, rebuild it and commit the result:
+**Plugin directory submission:** submit the folder `plugins/author-your-incident-rca` (set it as the **Plugin path**), not the repository root. The directory accepts scripts and other restricted files only from Verified organizations, and it scans only the folder you give it. That folder is a text-only edition of the skill, generated from `sre-rca-author/` without the validator script, the tests or `assets/stack.md`; its Phase 7 uses `references/manual-validation-checklist.md` instead. Installing the repository root as a plugin still gives the full skill, validator included.
+
+`sre-rca-author.skill` and `plugins/author-your-incident-rca/` are generated from the `sre-rca-author/` folder, never edited by hand. After changing anything under that folder, rebuild it and commit the result:
 
 ```bash
-python scripts/build_skill.py          # lint SKILL.md front matter, then rewrite the bundle
-python scripts/build_skill.py --check  # what CI runs: fails if the committed bundle is stale
+python scripts/build_skill.py          # lint SKILL.md front matter, then rewrite the bundle and the plugin edition
+python scripts/build_skill.py --check  # what CI runs: fails if either committed output is stale
 ```
 
-The build is byte-reproducible (sorted entries, fixed timestamps), so a clean tree rebuilds to identical bytes.
+The build is byte-reproducible (sorted entries, fixed timestamps), so a clean tree rebuilds to identical bytes. If a change to `SKILL.md` moves text the edition transform relies on, the build fails with a message naming it.
 
 **Other agents:** see [Setup by agent](#setup-by-agent) below for ChatGPT / Codex, Gemini and GitHub Copilot.
 
