@@ -44,6 +44,8 @@ sre-rca-author/
 
 **Plugin directory submission:** submit the folder `plugins/author-your-incident-rca` (set it as the **Plugin path**), not the repository root. The directory accepts scripts and other restricted files only from Verified organizations, and it scans only the folder you give it. That folder is a text-only edition of the skill, generated from `sre-rca-author/` without the validator script, the tests or `assets/stack.md`; its Phase 7 uses `references/manual-validation-checklist.md` instead. Installing the repository root as a plugin still gives the full skill, validator included.
 
+**Icon:** the directory expects a square PNG or JPEG of 512 to 2048 px, under 2 MB (SVG and WebP are rejected). `.claude-plugin/icon.png` is a 1024 px PNG, referenced by `"icon"` in `.claude-plugin/plugin.json` and copied into the plugin folder by the build. Its editable source is `branding/icon.svg`; to change it, edit the SVG, run `python scripts/render_icon.py` (needs Chromium and Pillow; it re-encodes the PNG with no metadata), then `python scripts/build_skill.py`. The directory may keep the first icon it sees as the listing icon, so settle the design before the first submission.
+
 `sre-rca-author.skill` and `plugins/author-your-incident-rca/` are generated from the `sre-rca-author/` folder, never edited by hand. After changing anything under that folder, rebuild it and commit the result:
 
 ```bash

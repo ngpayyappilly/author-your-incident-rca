@@ -8,10 +8,13 @@ Run:  python -m unittest discover -s tests -v
 """
 import json
 import re
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tests"))
+import helpers as h  # noqa: E402
 MANIFEST = ROOT / ".claude-plugin" / "plugin.json"
 
 
@@ -31,6 +34,24 @@ class PluginManifest(unittest.TestCase):
     def test_urls_parse(self):
         for key in ("homepage", "repository"):
             self.assertRegex(self.data[key], r"^https://github\.com/[\w.-]+/[\w.-]+$")
+
+    def test_icon_path_is_inside_the_plugin_and_meets_the_standard(self):
+        icon = self.data["icon"]
+        self.assertTrue(icon.startswith("./"))
+        self.assertNotIn("..", Path(icon).parts)
+        path = (ROOT / icon).resolve()
+        self.assertTrue(path.is_file(), f"{icon} does not exist")
+        self.assertTrue(str(path).startswith(str(ROOT.resolve())))
+        width, height, chunks = h.png_facts(path.read_bytes())
+        self.assertEqual(width, height)
+        self.assertTrue(512 <= width <= 2048)
+        self.assertLess(path.stat().st_size, 2 * 1024 * 1024)
+        self.assertTrue(set(chunks) <= h.PNG_CRITICAL_CHUNKS)
+
+    def test_icon_has_an_editable_source(self):
+        svg = (ROOT / "branding" / "icon.svg").read_text(encoding="utf-8")
+        self.assertIn("<svg", svg)
+        self.assertNotIn("<script", svg.lower())
 
     def test_license_matches_license_file(self):
         self.assertEqual(self.data["license"], "MIT")

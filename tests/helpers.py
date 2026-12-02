@@ -71,6 +71,28 @@ def edit_section_body(text, num, fn):
     return text[:body_start] + fn(text[body_start:end]) + text[end:]
 
 
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+PNG_CRITICAL_CHUNKS = {"IHDR", "PLTE", "IDAT", "IEND"}
+
+
+def png_facts(data):
+    """(width, height, chunk names) for a PNG; asserts the signature and that no bytes trail IEND."""
+    import struct
+
+    assert data[:8] == PNG_SIGNATURE, "not a PNG"
+    pos, names, width, height = 8, [], None, None
+    while pos < len(data):
+        (length,) = struct.unpack(">I", data[pos:pos + 4])
+        name = data[pos + 4:pos + 8].decode("ascii")
+        if name == "IHDR":
+            width, height = struct.unpack(">II", data[pos + 8:pos + 16])
+        names.append(name)
+        pos += 12 + length
+    assert pos == len(data), "bytes after the last chunk"
+    assert names and names[-1] == "IEND", "PNG does not end with IEND"
+    return width, height, names
+
+
 def codes(report):
     return {
         "errors": {e["code"] for e in report.errors},

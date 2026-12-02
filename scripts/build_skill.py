@@ -40,6 +40,7 @@ PLUGIN_NAME = "author-your-incident-rca"
 PLUGIN_DIR = REPO / "plugins" / PLUGIN_NAME
 ROOT_MANIFEST = REPO / ".claude-plugin" / "plugin.json"
 LICENSE_FILE = REPO / "LICENSE"
+ICON_FILE = REPO / ".claude-plugin" / "icon.png"
 EDITION_SKILL_PREFIX = f"skills/{SKILL_NAME}"
 EDITION_EXCLUDE_DIRS = {"scripts"}
 EDITION_EXCLUDE_FILES = {"assets/stack.md"}
@@ -209,7 +210,7 @@ def edition_readme(manifest):
     )
 
 
-def build_edition(source_dir=None, manifest_path=None, license_path=None):
+def build_edition(source_dir=None, manifest_path=None, license_path=None, icon_path=None):
     """The plugin-directory edition as {relative posix path: bytes}."""
     source_dir = source_dir or SOURCE_DIR
     manifest = json.loads((manifest_path or ROOT_MANIFEST).read_text(encoding="utf-8"))
@@ -230,6 +231,13 @@ def build_edition(source_dir=None, manifest_path=None, license_path=None):
     files[".claude-plugin/plugin.json"] = (json.dumps(plugin_manifest, indent=2) + "\n").encode("utf-8")
     files["README.md"] = edition_readme(manifest).encode("utf-8")
     files["LICENSE"] = (license_path or LICENSE_FILE).read_bytes()
+    if manifest.get("icon"):
+        # The manifest names an icon inside the plugin; ship the source icon at that path.
+        icon_rel = manifest["icon"][2:] if manifest["icon"].startswith("./") else manifest["icon"]
+        icon_file = icon_path or ICON_FILE
+        if not icon_file.is_file():
+            raise EditionError(f"manifest icon '{manifest['icon']}' but {icon_file} does not exist")
+        files[icon_rel] = icon_file.read_bytes()
     return dict(sorted(files.items()))
 
 
